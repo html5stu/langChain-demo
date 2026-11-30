@@ -1,71 +1,58 @@
 /**
- * 订单 Agent：由「模型决定调用哪个工具」，代替 tools.js 里的正则猜测。
+ * 订单 Agent：工具的数据源从内存假数据换成了 PostgreSQL（Prisma）
  *
- * 和旧写法的区别：
- *   旧：guessToolCall(用户输入) -> 正则抓订单号 -> 手动 invoke
- *   新：model.bindTools(tools) -> 模型返回 tool_calls -> 我们执行 -> 结果回填
+ * 分层没变，只是最底下那层换了实现：
+ *   工具层  tool() 定义 schema / description
+ *   数据层  queryOrders / prisma.order.aggregate
+ *   权限    userId 来自登录态，永远参与 where
  *
- * 现在用内存假数据，接真实数据库时只改 queryOrders 一处：
- *   const { rows } = await db.query(
- *     'SELECT * FROM orders WHERE user_id = $1 AND order_id = $2 LIMIT 1',
- *     [userId, orderId],
- *   );
+ * 「模型决定调哪个工具」的逻辑和之前完全一样，没有改动
  */
 import { tool } from '@langchain/core/tools';
 import { HumanMessage, SystemMessage, ToolMessage } from '@langchain/core/messages';
 import { z } from 'zod';
 import { getChatModel } from './models.js';
+import { prisma } from './db.js';
 
 const DAY = 24 * 60 * 60 * 1000;
-const daysAgo = (days) => new Date(Date.now() - days * DAY).toISOString().slice(0, 10);
-const daysLater = (days) => new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
+const daysAgo = (days) => new Date(Date.now() - days * DAY);
+const toDate = (value) => (value ? value.toISOString().slice(0, 10) : null);
 
-// 假数据，等同于数据库里的 orders 表
-const orderTable = [
-  {
-    orderId: '1001',
-    userId: 'demo-user',
-    item: '降噪耳机',
-    amount: 899,
-    currency: 'CNY',
-    status: 'shipped',
-    carrier: 'SF Express',
-    eta: daysLater(2),
-    createdAt: daysAgo(3),
-  },
-  {
-    orderId: '1002',
-    userId: 'demo-user',
-    item: '机械键盘',
-    amount: 459,
-    currency: 'CNY',
-    status: 'refund_pending',
-    carrier: 'SF Express',
-    eta: daysLater(6),
-    createdAt: daysAgo(10),
-  },
-  {
-    // 别人的订单：用来验证「查不到不属于自己的订单」
-    orderId: '2001',
-    userId: 'other-user',
-    item: '显示器',
-    amount: 1899,
-    currency: 'CNY',
-    status: 'delivered',
-    carrier: 'JD Logistics',
-    eta: daysAgo(1),
-    createdAt: daysAgo(15),
-  },
-];
+// 返回给模型的字段：不含 userId / 手机号等敏感信息
+// Decimal 不能直接 JSON.stringify，统一转成数字
+const toOrderView = (order) => ({
+  orderId: order.orderNo,
+  item: order.item,
+  amount: Number(order.amount),
+  currency: order.currency,
+  status: order.status,
+  carrier: order.carrier,
+  eta: toDate(order.eta),
+  createdAt: toDate(order.createdAt),
+});
 
-// 模拟一条带权限的 SQL：user_id 永远参与过滤
-const queryOrders = ({ orderId, userId, since }) =>
-  orderTable.filter((order) => {
-    if (order.userId !== userId) return false;
-    if (orderId && order.orderId !== orderId) return false;
-    if (since && order.createdAt < since) return false;
-    return true;
+/**
+ * 数据访问层：一条带权限的查询
+ * 对应 SQL（Prisma 默认保留 camelCase 列名，所以要用双引号）：
+ *   SELECT * FROM orders
+ *    WHERE "userId" = $1
+ *      AND ($2::text IS NULL OR "orderNo" = $2)
+ *      AND ($3::timestamptz IS NULL OR "createdAt" >= $3)
+ *    ORDER BY "createdAt" DESC LIMIT 50
+ */
+async function queryOrders({ userId, orderNo, since }) {
+  const orders = await prisma.order.findMany({
+    where: {
+      userId,
+      ...(orderNo ? { orderNo } : {}),
+      ...(since ? { createdAt: { gte: since } } : {}),
+    },
+    orderBy: { createdAt: 'desc' },
+    take: 50,
   });
+
+  return orders.map(toOrderView);
+}
 
 /**
  * 工具 1：按订单号查详情
@@ -75,7 +62,8 @@ export const orderLookupTool = tool(
   async ({ orderId }, runtime) => {
     // userId 来自服务端会话，不来自模型参数，避免越权查询
     const userId = runtime?.configurable?.userId ?? 'demo-user';
-    const [order] = queryOrders({ orderId, userId });
+    const [order] = await queryOrders({ userId, orderNo: orderId });
+
     if (!order) {
       return `未找到订单 ${orderId}。请让用户核对订单号，不要编造订单信息。`;
     }
@@ -99,10 +87,12 @@ export const orderLookupTool = tool(
 export const listOrdersTool = tool(
   async ({ days }, runtime) => {
     const userId = runtime?.configurable?.userId ?? 'demo-user';
-    const rows = queryOrders({ userId, since: daysAgo(days) });
+    const rows = await queryOrders({ userId, since: daysAgo(days) });
+
     if (rows.length === 0) {
       return `最近 ${days} 天没有订单。`;
     }
+
     const lines = rows.map(
       (order) => `${order.orderId} | ${order.item} | ${order.status} | 下单日期 ${order.createdAt}`,
     );
@@ -123,24 +113,38 @@ export const listOrdersTool = tool(
  * 工具 3：消费统计
  * 「订单 1001 花了多少钱」靠 order_lookup 的 amount 字段就够了，不需要新工具；
  * 只有「一共花了多少」「这个月合计」这种跨订单求和，才拆成独立工具
- *
- * 真实数据库对应：
- *   SELECT COUNT(*), SUM(amount)
- *     FROM orders
- *    WHERE user_id = $1 AND created_at >= NOW() - ($2 || ' days')::interval
  */
 export const orderStatsTool = tool(
   async ({ days }, runtime) => {
     const userId = runtime?.configurable?.userId ?? 'demo-user';
-    const rows = queryOrders({ userId, since: daysAgo(days) });
-    if (rows.length === 0) {
+    const since = daysAgo(days);
+
+    // 聚合交给数据库：COUNT / SUM，而不是把整表取回内存再 reduce
+    const [stats, latest] = await Promise.all([
+      prisma.order.aggregate({
+        where: { userId, createdAt: { gte: since } },
+        _count: { _all: true },
+        _sum: { amount: true },
+      }),
+      prisma.order.findMany({
+        where: { userId, createdAt: { gte: since } },
+        orderBy: { createdAt: 'desc' },
+        take: 5,
+        select: { orderNo: true, item: true, amount: true },
+      }),
+    ]);
+
+    const count = stats._count._all;
+    if (count === 0) {
       return `最近 ${days} 天没有订单，消费合计 0。`;
     }
-    const total = rows.reduce((sum, order) => sum + order.amount, 0);
-    const lines = rows.map(
-      (order) => `${order.orderId} | ${order.item} | ${order.currency} ${order.amount}`,
+
+    const total = Number(stats._sum.amount ?? 0);
+    const lines = latest.map(
+      (order) => `${order.orderNo} | ${order.item} | ${Number(order.amount)} 元`,
     );
-    return `最近 ${days} 天共 ${rows.length} 笔订单，合计 ${total} 元：\n${lines.join('\n')}`;
+
+    return `最近 ${days} 天共 ${count} 笔订单，合计 ${total} 元（按时间倒序展示 ${latest.length} 笔）：\n${lines.join('\n')}`;
   },
   {
     name: 'order_stats',

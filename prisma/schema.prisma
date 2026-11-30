@@ -1,0 +1,60 @@
+// 电商演示数据模型：用户 + 订单
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "ts"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id        String   @id @default(cuid())
+  name      String
+  email     String   @unique
+  phone     String?  @unique
+  city      String?
+  level     Level    @default(normal)
+  createdAt DateTime @default(now())
+
+  orders Order[]
+
+  @@map("users")
+}
+
+model Order {
+  id         String      @id @default(cuid())
+  // 业务订单号，用户嘴里的「订单 1001」查的就是这一列
+  orderNo    String      @unique
+  userId     String
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  item       String
+  amount     Decimal     @db.Decimal(10, 2)
+  currency   String      @default("CNY")
+  status     OrderStatus @default(pending)
+  carrier    String?
+  trackingNo String?
+  eta        DateTime?
+  createdAt  DateTime    @default(now())
+
+  @@index([userId, createdAt])
+  @@index([status])
+  @@map("orders")
+}
+
+enum OrderStatus {
+  pending
+  shipped
+  delivered
+  refund_pending
+  refunded
+  cancelled
+}
+
+enum Level {
+  normal
+  silver
+  gold
+}

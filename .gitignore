@@ -3,3 +3,6 @@ dist
 .vite-cache
 *.log
 .env
+
+# Prisma 生成的 client（由 npm run db:generate 产出）
+src/generated

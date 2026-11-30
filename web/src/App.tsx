@@ -215,10 +215,31 @@ function StreamDemo() {
   );
 }
 
+type ToolStep = {
+  tool: string;
+  args: unknown;
+  result: string;
+};
+
 function ToolsDemo() {
   const { state, run } = useApiState();
-  const [input, setInput] = useState("查看订单 1001");
+  const [input, setInput] = useState("我上周买的那副耳机怎么还没到？");
   const [expression, setExpression] = useState("12 * (3 + 4)");
+  const [userId, setUserId] = useState("demo-user");
+  const [steps, setSteps] = useState<ToolStep[]>([]);
+
+  async function askAgent() {
+    setSteps([]);
+    await run(async () => {
+      const data = await postJson<{ mode: string; output: string; steps: ToolStep[] }>(
+        "/api/lc/tools/ask",
+        { input },
+        { "x-user-id": userId },
+      );
+      setSteps(data.steps ?? []);
+      return { input, output: data.output };
+    });
+  }
 
   return (
     <DemoLayout
@@ -227,12 +248,18 @@ function ToolsDemo() {
         <>
           <FieldLabel>自然语言请求</FieldLabel>
           <textarea value={input} onChange={(event) => setInput(event.target.value)} />
+          <div className="field-grid">
+            <div>
+              <FieldLabel>模拟登录用户（x-user-id）</FieldLabel>
+              <input value={userId} onChange={(event) => setUserId(event.target.value)} />
+            </div>
+          </div>
           <FieldLabel>计算表达式</FieldLabel>
           <input value={expression} onChange={(event) => setExpression(event.target.value)} />
           <div className="button-row">
-            <ActionButton onClick={() => run(() => postJson("/api/lc/tools/ask", { input }))}>
+            <ActionButton onClick={askAgent}>
               <Send size={16} />
-              查询订单工具
+              语义化提问（Agent）
             </ActionButton>
             <ActionButton
               variant="secondary"
@@ -246,6 +273,12 @@ function ToolsDemo() {
               工具列表
             </ActionButton>
           </div>
+          {steps.length > 0 ? (
+            <details className="tool-steps" open>
+              <summary>模型决定调用工具 {steps.length} 次</summary>
+              <pre>{prettyJson(steps)}</pre>
+            </details>
+          ) : null}
         </>
       }
       right={<ResultPanel state={state} />}

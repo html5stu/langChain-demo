@@ -7,11 +7,16 @@ export type ApiResult<T = unknown> = {
   details?: unknown;
 };
 
-export async function postJson<T>(url: string, body: unknown): Promise<T> {
+export async function postJson<T>(
+  url: string,
+  body: unknown,
+  headers: Record<string, string> = {},
+): Promise<T> {
   const response = await fetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
+      ...headers,
     },
     body: JSON.stringify(body),
   });
@@ -27,12 +32,12 @@ export async function postJson<T>(url: string, body: unknown): Promise<T> {
 
 export async function getJson<T>(url: string): Promise<T> {
   const response = await fetch(url);
-  const payload = (await response.json()) as ApiResult<T>;
+  const payload = (await response.json()) as ApiResult<{ output: T }>;
   if (!response.ok || !payload.ok) {
     throw new Error(payload.message ?? payload.error ?? `Request failed: ${response.status}`);
   }
 
-  return payload.data.output as T;
+  return payload.data?.output as T;
 }
 
 export async function streamPost(

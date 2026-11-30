@@ -56,17 +56,7 @@ export const tools = [
   }
 ];
 
-export const guessToolCall = (input) => {
-  // 订单 1001 -》 1001
-  const orderId = input.match(/(?:订单|order)\s*#?\s*(\d+)/i)?.[1];
-  if (orderId) {
-    return {
-      toolName: 'order_lookup',
-      args: { orderId }
-    }
-  }
-}
-
+// 旧的 guessToolCall（正则猜工具）已由 order-agent.js 的 bindTools 取代
 
 export const formatTools = (tools) => {
   const _tools = tools.map(tool => ({

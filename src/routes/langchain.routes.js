@@ -10,7 +10,9 @@ import { threadInputSchema, expressionSchema, ragInputSchema, ragQueryInputSchem
 import { getChatModel } from '../ai/models.js';
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 
-import { formateConveration, guessToolCall, tools, formatTools } from "../ai/tools.js";
+import { formateConveration, tools } from "../ai/tools.js";
+
+import { orderAgentTools, runOrderAgent } from "../ai/order-agent.js";
 
 import { endSse, openSse, sendSse } from '../ai/sse.js';
 
@@ -140,55 +142,28 @@ langchanRouter.post(
   })
 )
 /**
- * 调用工具
- * 1. 用户输入
- *  1. 匹配用户输入，查询字段
- *    1. 调用自己内部工具
- *  2. 匹配不到，直接调用大模型
- *  
- * 
+ * 调用工具（tool calling）
+ * 1. 把工具挂到模型上：model.bindTools(tools)
+ * 2. 模型返回 tool_calls，告诉我们「调哪个工具、参数是什么」
+ * 3. 我们执行工具，结果包成 ToolMessage 回填
+ * 4. 循环，直到模型不再要求调工具，给出最终回答
+ *
+ * 旧写法（guessToolCall 正则匹配）已删除，对比见 src/ai/order-agent.js 的注释
+ *
+ * 用户身份从请求头取，不放进工具参数，避免模型帮用户查别人的订单
 */
 langchanRouter.post(
   '/tools/ask',
   asyncRoutes(async (req, res) => {
-    /**
-     * 1. 匹配： 正则
-     * 2. 匹配到了之后，调用工具
-     * 3. 把用户输入的信息，和工具调用的结果，一起给到大模型
-     * 
-    */
     const body = threadInputSchema.parse(req.body);
-    // 函数正则去匹配用户输入  订单 1001 -> 订单号：1001 需要调哪个工具
-    const call = guessToolCall(body.input);
-    // 没有匹配到 直接调用大模型
-    if (!call) {
-      const result = await getChatModel().invoke([
-        new SystemMessage("正常回答，这个请求不需要工具"),
-        new HumanMessage(body.input),
-      ]);
-      res.json({
-        ok: true,
-        data: {
-          mode: 'chat',
-          output: result.content
-        }
-      });
-      return;
-    }
-    // 匹配到了，调用工具
-    // call -> { toolName, args: { orderId } }
-    const selectTool = tools.find(demoTool => demoTool.toolName === call.toolName );
-    const toolResult = await selectTool?.invoke(call.args);
-    const result = await getChatModel().invoke([
-      new SystemMessage("使用提供的工具结果，简洁的方式回答用户"),
-      new HumanMessage(`用户请求：${body.input}\n 工具结果：${JSON.stringify(toolResult)}`)
-    ]);
+    const headerUserId = req.headers['x-user-id'];
+    const userId = typeof headerUserId === 'string' && headerUserId ? headerUserId : 'demo-user';
+
+    const result = await runOrderAgent(body.input, { userId });
+
     res.json({
       ok: true,
-      data: {
-        mode: 'tool',
-        output: result.content
-      }
+      data: result
     })
   })
 )
@@ -213,15 +188,21 @@ langchanRouter.post(
     })
   })
 )
-// 直接返回 tools
+// 工具清单：agent 工具 + 计算器
 // 处理成字符串返回
 langchanRouter.get(
   '/tools',
   asyncRoutes(async (req, res) => {
+    const catalog = [
+      ...orderAgentTools.map((item) => `${item.name}: ${item.description}`),
+      ...tools.map((item) => `${item.toolName}: ${item.description}`),
+    ];
+
     res.json({
       ok: true,
       data: {
-        output: formatTools(tools)
+        output: catalog.join('\n'),
+        tools: catalog
       }
     })
   })

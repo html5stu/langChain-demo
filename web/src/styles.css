@@ -340,6 +340,10 @@ pre {
   white-space: pre-wrap;
 }
 
+.tool-steps {
+  margin: 18px 0 0;
+}
+
 details {
   margin: 0 16px 16px;
   border: 1px solid var(--line);

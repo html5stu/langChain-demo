@@ -188,6 +188,7 @@ export async function runOrderAgent(input, { userId = 'demo-user', maxSteps = 5 
 
   for (let step = 0; step < maxSteps; step += 1) {
     const aiMessage = await model.invoke(messages);
+    console.log('aaiMessagei',aiMessage)
     messages.push(aiMessage);
 
     const toolCalls = aiMessage.tool_calls ?? [];
@@ -202,6 +203,7 @@ export async function runOrderAgent(input, { userId = 'demo-user', maxSteps = 5 
 
     for (const call of toolCalls) {
       const target = orderAgentTools.find((item) => item.name === call.name);
+      console.log('target', target  )
       let content;
 
       if (!target) {

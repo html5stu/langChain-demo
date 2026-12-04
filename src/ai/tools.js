@@ -3,6 +3,7 @@ import { z } from 'zod';
 export const formateConveration = (messages) => {
   // 对象转 字符串
   const _messages = messages.map((message) => ({
+    
     type: message._getType(),
     content: message.content,
   }));

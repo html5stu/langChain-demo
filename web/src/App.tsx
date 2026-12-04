@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import parse from 'html-react-parser';
 import { useMemo, useState } from "react";
+import { ConfigProvider, Layout, Menu } from "antd";
+import zhCN from "antd/locale/zh_CN";
 import { getJson, postJson, prettyJson, streamPost } from "./api";
 
 type TabId = "chat" | "stream" | "tools" | "rag" | "graph" | "approval";
@@ -35,13 +37,13 @@ const initialApiState: ApiState = {
   },
 };
 
-const tabs: Array<{ id: TabId; label: string; icon: typeof MessageSquareText }> = [
-  { id: "chat", label: "基础聊天", icon: MessageSquareText },
-  { id: "stream", label: "流式输出", icon: Radio },
-  { id: "tools", label: "工具调用", icon: Hammer },
-  { id: "rag", label: "RAG 问答", icon: Database },
-  { id: "graph", label: "工作流", icon: GitBranch },
-  { id: "approval", label: "人工审批", icon: Workflow },
+const tabs: Array<{ id: TabId; label: string; icon: typeof MessageSquareText; desc: string }> = [
+  { id: "chat", label: "基础聊天", icon: MessageSquareText, desc: "单轮对话与多轮记忆的对比" },
+  { id: "stream", label: "流式输出", icon: Radio, desc: "SSE 逐 token 返回，边生成边显示" },
+  { id: "tools", label: "工具调用", icon: Hammer, desc: "模型自主选择工具，支持多跳查询" },
+  { id: "rag", label: "RAG 问答", icon: Database, desc: "文档入库后按关键词召回并作答" },
+  { id: "graph", label: "工作流", icon: GitBranch, desc: "LangGraph 条件路由与线性流程" },
+  { id: "approval", label: "人工审批", icon: Workflow, desc: "流程中断后由人工批准或修改" },
 ];
 
 function useApiState() {
@@ -481,8 +483,12 @@ function DemoLayout({
   );
 }
 
+const { Sider, Header, Content } = Layout;
+
 export function App() {
   const [activeTab, setActiveTab] = useState<TabId>("chat");
+  const [collapsed, setCollapsed] = useState(false);
+
   const ActiveDemo = useMemo(() => {
     const map: Record<TabId, () => React.ReactElement> = {
       chat: ChatDemo,
@@ -496,26 +502,52 @@ export function App() {
     return map[activeTab];
   }, [activeTab]);
 
-  return (
-    <main className="app-shell">
-      <nav className="tabs" aria-label="Demo tabs">
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              className={tab.id === activeTab ? "active" : ""}
-              onClick={() => setActiveTab(tab.id)}
-            >
-              <Icon size={17} />
-              {tab.label}
-            </button>
-          );
-        })}
-      </nav>
+  const currentTab = tabs.find((tab) => tab.id === activeTab) ?? tabs[0];
 
-      <ActiveDemo />
-    </main>
+  return (
+    <ConfigProvider
+      locale={zhCN}
+      theme={{ token: { colorPrimary: "#0f6b5f", borderRadius: 8 } }}
+    >
+      <Layout className="app-shell">
+        <Sider
+          className="app-sider"
+          theme="dark"
+          width={232}
+          collapsible
+          collapsed={collapsed}
+          onCollapse={setCollapsed}
+          breakpoint="lg"
+          collapsedWidth={64}
+        >
+          <div className="app-logo">
+            <Bot size={22} />
+            {!collapsed ? <span>LangChain 实验室</span> : null}
+          </div>
+          <Menu
+            theme="dark"
+            mode="inline"
+            selectedKeys={[activeTab]}
+            items={tabs.map((tab) => {
+              const Icon = tab.icon;
+              return { key: tab.id, icon: <Icon size={17} />, label: tab.label };
+            })}
+            onClick={({ key }) => setActiveTab(key as TabId)}
+          />
+        </Sider>
+
+        <Layout>
+          <Header className="app-topbar">
+            <div>
+              <h2>{currentTab.label}</h2>
+              <p>{currentTab.desc}</p>
+            </div>
+          </Header>
+          <Content className="app-content">
+            <ActiveDemo />
+          </Content>
+        </Layout>
+      </Layout>
+    </ConfigProvider>
   );
 }

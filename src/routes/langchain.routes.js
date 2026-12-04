@@ -40,6 +40,7 @@ langchanRouter.post(
     const model = getChatModel();
     // 拿到大模型返回的结果
     const result = await model.invoke(body.input);
+    console.log('result',result)
     res.json({
       ok: true,
       data: {
@@ -59,7 +60,7 @@ langchanRouter.post(
   '/agent/chat',
   asyncRoutes(async (req, res) => {
     /**
-     * 1. 去当前信息 threadId input
+     * 1. 取当前信息 threadId input
      * 2. 去缓存里面取历史数据，根据 threadId
      * 3. 把当前信息和历史数据合并
      * 4. 请求 大模型
@@ -88,6 +89,8 @@ langchanRouter.get(
   asyncRoutes(async (req, res) => {
     const threadId = String(req.params.threadId);
     const messages = sessions.get(threadId) ?? [];
+
+    console.log('记忆messages', messages)
     res.json({
       ok: true,
       data: {
@@ -128,7 +131,6 @@ langchanRouter.post(
       // 循环传递给前端
       for await (const chunk of stream) {
         // res.write
-        console.log(chunk, '==chunk===');
         sendSse(res, 'token', { token: chunk.content });
       }
       // end res.end()
